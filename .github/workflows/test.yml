@@ -34,10 +34,9 @@ jobs:
         run: uv sync --all-extras
 
       - name: Run tests
-        run: uv run pytest -q --cov=dragon --cov-report=term-missing
-
-      - name: Check coverage floor
-        run: uv run pytest -q --cov=dragon --cov-fail-under=90
+        # One invocation: a second run doubles CI time to re-measure what
+        # the first already measured.
+        run: uv run pytest -q --cov=dragon --cov-report=term-missing --cov-fail-under=90
 
   lint:
     runs-on: ubuntu-latest
