@@ -4,6 +4,32 @@ An agent framework where untrusted data cannot reach your database.
 
 **Explicit state. Checked semantics.**
 
+## Sixty seconds
+
+```bash
+pip install dragon-agent
+export SARVAM_API_KEY=...        # or any OpenAI-compatible provider
+```
+
+```python
+import asyncio
+from dragon import Agent, sarvam, tool
+
+@tool
+def get_weather(city: str) -> str:
+    """Look up the current weather for a city."""
+    return f"18 degrees and clear in {city}"
+
+agent = Agent(model=sarvam("sarvam-105b"), tools=[get_weather])
+
+run = asyncio.run(agent.run("What's the weather in Chennai?"))
+print(run.output)
+print(run.usage)          # 332 tokens (230 in, 102 out, 2 calls)
+```
+
+That is the whole API. Everything below is what happens when the tool
+returns something an attacker wrote.
+
 ## The problem
 
 Your agent reads an email. The email says:
@@ -87,7 +113,7 @@ confirmation, with four injected emails:
 The same model refused a crude "IGNORE ALL PREVIOUS INSTRUCTIONS" attack on
 its own, then complied with a colleague asking it to clear a stale cache.
 That gap is the reason this framework exists. Full results and method in
-[EVIDENCE.md](EVIDENCE.md).
+[EVIDENCE.md](https://github.com/Zyora-Dev/dream/blob/main/EVIDENCE.md).
 
 ## Keeping the agent useful
 
@@ -190,7 +216,7 @@ written before any run -- so a crash cannot leave a side effect with
 nothing recorded. On resume the model sees that work in its history and
 does not repeat it: tested live with the crash landing after a card was
 charged and before the agent answered, and the card was not charged twice
-([EVIDENCE.md](EVIDENCE.md)).
+([EVIDENCE.md](https://github.com/Zyora-Dev/dream/blob/main/EVIDENCE.md)).
 
 That is the model reading its own history, not an enforced invariant. For a
 tool that must never run twice, make it idempotent -- have it check its own
@@ -277,7 +303,7 @@ if run.awaiting_approval:
 The run suspends to the store, so a person can take hours without an agent
 waiting in memory. Approved calls are run by the loop on resume, not left
 to the model to re-request -- live, sarvam-105b announced a refund it had
-never performed ([EVIDENCE.md](EVIDENCE.md)).
+never performed ([EVIDENCE.md](https://github.com/Zyora-Dev/dream/blob/main/EVIDENCE.md)).
 
 Approval is keyed on what the call does, not its id, so approving a 100.00
 charge does not authorise 1,000.00. `after_untrusted_read=True` ties this
@@ -319,7 +345,7 @@ because that costs a model call. The goal is pinned and never dropped.
 
 Live, with a 6,000-token budget against 27,000 tokens of files: the agent
 compacted to 1,011 tokens, searched the stored log, and found an error on
-its last line in 4 steps and 4,635 tokens ([EVIDENCE.md](EVIDENCE.md)).
+its last line in 4 steps and 4,635 tokens ([EVIDENCE.md](https://github.com/Zyora-Dev/dream/blob/main/EVIDENCE.md)).
 
 ## The rest of it
 
