@@ -155,6 +155,8 @@ class OpenAICompatible:
     timeout: float = 120.0
     native_structured_output: bool = True
     extra_body: dict[str, Any] = field(default_factory=dict)
+    extra_query: dict[str, str] = field(default_factory=dict)
+    """Query parameters every request carries. Azure needs api-version."""
     _client: httpx.AsyncClient | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
@@ -257,7 +259,8 @@ class OpenAICompatible:
 
         try:
             response = await self.client.post(
-                f"{self.base_url}/chat/completions", json=body
+                f"{self.base_url}/chat/completions", json=body,
+                params=self.extra_query or None,
             )
         except httpx.TimeoutException as e:
             raise Retryable(f"Request to {self.model} timed out") from e
@@ -331,7 +334,8 @@ class OpenAICompatible:
 
         try:
             async with self.client.stream(
-                "POST", f"{self.base_url}/chat/completions", json=body
+                "POST", f"{self.base_url}/chat/completions", json=body,
+                params=self.extra_query or None,
             ) as response:
                 if response.status_code >= 400:
                     # The body has not been read yet on an error response.
@@ -411,5 +415,347 @@ def sarvam(model: str, api_key: str | None = None, **kwargs: Any) -> OpenAICompa
         api_key=api_key or os.environ.get("SARVAM_API_KEY", ""),
         auth_header="api-subscription-key",
         auth_prefix="",
+        **kwargs,
+    )
+
+
+@dataclass
+class Anthropic:
+    """Claude, which does not speak the OpenAI shape.
+
+    Four differences that matter:
+
+    - The system prompt is a top-level `system` field, not a message.
+    - Content is a list of typed blocks, so a tool call is a `tool_use`
+      block inside the assistant's content rather than a parallel array.
+    - A tool result is a `tool_result` block in a *user* message, and all
+      results for one turn must be in a single message. Splitting them
+      teaches the model to stop making parallel calls.
+    - Arguments arrive already parsed; there is no JSON string to decode.
+
+    Current models are listed at platform.claude.com; `claude-opus-5-5`
+    is a reasonable default.
+    """
+
+    model: str = "claude-opus-5-5"
+    base_url: str = "https://api.anthropic.com/v1"
+    api_key: str = ""
+    api_version: str = "2023-06-01"
+    max_tokens: int = 16384
+    temperature: float | None = None
+    timeout: float = 600.0
+    native_structured_output: bool = False
+    extra_body: dict[str, Any] = field(default_factory=dict)
+    _client: httpx.AsyncClient | None = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        self.base_url = self.base_url.rstrip("/")
+        if not self.api_key:
+            self.api_key = os.environ.get("ANTHROPIC_API_KEY", "")
+
+    @property
+    def client(self) -> httpx.AsyncClient:
+        if self._client is None:
+            self._client = httpx.AsyncClient(
+                timeout=self.timeout,
+                headers={
+                    "content-type": "application/json",
+                    "x-api-key": self.api_key,
+                    "anthropic-version": self.api_version,
+                },
+            )
+        return self._client
+
+    def _encode(self, messages: list[Message]) -> tuple[str, list[dict[str, Any]]]:
+        """Split dragon's messages into Anthropic's (system, messages)."""
+        system_parts: list[str] = []
+        out: list[dict[str, Any]] = []
+
+        for m in messages:
+            if m.role == "system":
+                system_parts.append(str(m.content))
+                continue
+
+            if m.role == "tool":
+                # Every result for a turn goes in ONE user message.
+                out.append({
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": r.call_id,
+                            "content": str(r.content),
+                            **({"is_error": True} if not r.ok else {}),
+                        }
+                        for r in m.tool_results
+                    ],
+                })
+                continue
+
+            if m.role == "assistant" and m.tool_calls:
+                blocks: list[dict[str, Any]] = []
+                if m.content:
+                    blocks.append({"type": "text", "text": str(m.content)})
+                blocks.extend(
+                    {
+                        "type": "tool_use",
+                        "id": c.id,
+                        "name": c.name,
+                        "input": c.arguments,
+                    }
+                    for c in m.tool_calls
+                )
+                out.append({"role": "assistant", "content": blocks})
+                continue
+
+            # Anthropic rejects an empty content string.
+            if m.content:
+                out.append({"role": m.role, "content": str(m.content)})
+
+        return "\n\n".join(system_parts), out
+
+    def _body(
+        self,
+        messages: list[Message],
+        tools: list[dict[str, Any]],
+        stream: bool = False,
+        output: OutputSpec | None = None,
+    ) -> dict[str, Any]:
+        system, encoded = self._encode(messages)
+        body: dict[str, Any] = {
+            "model": self.model,
+            "max_tokens": self.max_tokens,
+            "messages": encoded,
+        }
+        if system:
+            body["system"] = system
+        if self.temperature is not None:
+            body["temperature"] = self.temperature
+        if tools:
+            body["tools"] = [
+                {
+                    "name": t["name"],
+                    "description": t["description"],
+                    "input_schema": t["parameters"],
+                }
+                for t in tools
+            ]
+        if stream:
+            body["stream"] = True
+        body.update(self.extra_body)
+        return body
+
+    def _check(self, status: int, text: str) -> None:
+        if status == 429 or status >= 500:
+            raise Retryable(f"{self.model} returned {status}: {text[:300]}")
+        if status >= 400:
+            raise ModelError(f"{self.model} returned {status}: {text[:300]}")
+
+    async def generate(
+        self,
+        messages: list[Message],
+        tools: list[dict[str, Any]],
+        output: OutputSpec | None = None,
+    ) -> Message:
+        if not self.api_key:
+            raise ModelError(
+                "ANTHROPIC_API_KEY is not set. Export it, or pass "
+                "api_key= to the adapter."
+            )
+        try:
+            response = await self.client.post(
+                f"{self.base_url}/messages", json=self._body(messages, tools)
+            )
+        except httpx.TimeoutException as e:
+            raise Retryable(f"Request to {self.model} timed out") from e
+        except httpx.HTTPError as e:
+            raise ModelError(f"Could not reach {self.base_url}: {e}") from e
+
+        self._check(response.status_code, response.text)
+        return self._decode(response.json())
+
+    def _decode(self, payload: dict[str, Any]) -> Message:
+        text_parts: list[str] = []
+        calls: list[ToolCall] = []
+
+        for block in payload.get("content") or []:
+            kind = block.get("type")
+            if kind == "text":
+                text_parts.append(block.get("text") or "")
+            elif kind == "tool_use":
+                calls.append(
+                    ToolCall(
+                        id=block.get("id") or f"call_{len(calls)}",
+                        name=block.get("name") or "",
+                        # Already an object; no JSON string to decode.
+                        arguments=block.get("input") or {},
+                    )
+                )
+            # thinking / redacted_thinking blocks are ignored: dragon does
+            # not replay them, and the API drops ones it cannot read.
+
+        usage = None
+        raw = payload.get("usage")
+        if raw:
+            prompt = raw.get("input_tokens", 0)
+            completion = raw.get("output_tokens", 0)
+            usage = Usage(
+                step=0,
+                prompt_tokens=prompt,
+                completion_tokens=completion,
+                total_tokens=prompt + completion,
+            )
+
+        return Message(
+            role="assistant",
+            content="".join(text_parts).strip(),
+            tool_calls=tuple(calls),
+            usage=usage,
+        )
+
+    async def stream(
+        self,
+        messages: list[Message],
+        tools: list[dict[str, Any]],
+        output: OutputSpec | None = None,
+    ) -> AsyncIterator[Any]:
+        """Anthropic streams named SSE events, not bare data lines."""
+        if not self.api_key:
+            raise ModelError("ANTHROPIC_API_KEY is not set.")
+
+        text_parts: list[str] = []
+        blocks: dict[int, dict[str, Any]] = {}
+        usage: Usage | None = None
+        prompt_tokens = 0
+
+        try:
+            async with self.client.stream(
+                "POST", f"{self.base_url}/messages",
+                json=self._body(messages, tools, stream=True),
+            ) as response:
+                if response.status_code >= 400:
+                    await response.aread()
+                    self._check(response.status_code, response.text)
+
+                async for line in response.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    try:
+                        event = json.loads(line[5:].strip())
+                    except json.JSONDecodeError:
+                        continue
+
+                    kind = event.get("type")
+
+                    if kind == "message_start":
+                        raw = (event.get("message") or {}).get("usage") or {}
+                        prompt_tokens = raw.get("input_tokens", 0)
+
+                    elif kind == "content_block_start":
+                        block = event.get("content_block") or {}
+                        if block.get("type") == "tool_use":
+                            blocks[event.get("index", 0)] = {
+                                "id": block.get("id", ""),
+                                "name": block.get("name", ""),
+                                "json": "",
+                            }
+
+                    elif kind == "content_block_delta":
+                        delta = event.get("delta") or {}
+                        if delta.get("type") == "text_delta":
+                            piece = delta.get("text") or ""
+                            text_parts.append(piece)
+                            yield TextDelta(step=0, text=piece)
+                        elif delta.get("type") == "thinking_delta":
+                            yield ReasoningDelta(
+                                step=0, text=delta.get("thinking") or ""
+                            )
+                        elif delta.get("type") == "input_json_delta":
+                            index = event.get("index", 0)
+                            fragment = delta.get("partial_json") or ""
+                            if index in blocks:
+                                blocks[index]["json"] += fragment
+                                yield ToolCallDelta(
+                                    step=0, index=index,
+                                    name=blocks[index]["name"],
+                                    arguments_fragment=fragment,
+                                )
+
+                    elif kind == "message_delta":
+                        raw = event.get("usage") or {}
+                        completion = raw.get("output_tokens", 0)
+                        usage = Usage(
+                            step=0,
+                            prompt_tokens=prompt_tokens,
+                            completion_tokens=completion,
+                            total_tokens=prompt_tokens + completion,
+                        )
+                        yield usage
+
+                    elif kind == "error":
+                        detail = (event.get("error") or {}).get("message", "")
+                        raise ModelError(f"{self.model} streamed an error: {detail}")
+
+        except httpx.TimeoutException as e:
+            raise Retryable(f"Stream from {self.model} timed out") from e
+        except httpx.HTTPError as e:
+            raise ModelError(f"Could not reach {self.base_url}: {e}") from e
+
+        calls = tuple(
+            ToolCall(
+                id=entry["id"] or f"call_{index}",
+                name=entry["name"],
+                arguments=_parse_arguments(entry["json"] or "{}", entry["name"]),
+            )
+            for index, entry in sorted(blocks.items())
+            if entry["name"]
+        )
+
+        yield Message(
+            role="assistant",
+            content="".join(text_parts).strip(),
+            tool_calls=calls,
+            usage=usage,
+        )
+
+    async def aclose(self) -> None:
+        if self._client is not None:
+            await self._client.aclose()
+            self._client = None
+
+
+def anthropic(model: str = "claude-opus-5-5", api_key: str | None = None,
+              **kwargs: Any) -> Anthropic:
+    """Claude. See platform.claude.com for current model ids."""
+    return Anthropic(model=model, api_key=api_key or "", **kwargs)
+
+
+def openai(model: str, api_key: str | None = None, **kwargs: Any) -> OpenAICompatible:
+    """OpenAI itself."""
+    return OpenAICompatible(
+        model=model,
+        base_url="https://api.openai.com/v1",
+        api_key=api_key or os.environ.get("OPENAI_API_KEY", ""),
+        **kwargs,
+    )
+
+
+def azure(deployment: str, endpoint: str, api_key: str | None = None,
+          api_version: str = "2024-10-21", **kwargs: Any) -> OpenAICompatible:
+    """Azure OpenAI.
+
+    Azure puts the deployment in the path and the key in `api-key`, so the
+    URL is built differently from every other provider:
+
+        azure("gpt-4o", endpoint="https://my-resource.openai.azure.com")
+    """
+    base = endpoint.rstrip("/")
+    return OpenAICompatible(
+        model=deployment,
+        base_url=f"{base}/openai/deployments/{deployment}",
+        api_key=api_key or os.environ.get("AZURE_OPENAI_API_KEY", ""),
+        auth_header="api-key",
+        auth_prefix="",
+        extra_query={"api-version": api_version},
         **kwargs,
     )

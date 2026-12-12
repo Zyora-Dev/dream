@@ -1,11 +1,15 @@
 """dragon -- a small, readable agent framework."""
 
 from .adapters import (
+    Anthropic,
     ModelAdapter,
     ModelError,
     OpenAICompatible,
     Retryable,
+    anthropic,
+    azure,
     fireworks,
+    openai,
     sarvam,
 )
 from .agent import Agent, Run, Step
@@ -59,6 +63,7 @@ __version__ = "0.1.0"
 
 __all__ = [
     "Agent",
+    "Anthropic",
     "ApprovalPolicy",
     "ApprovalRequest",
     "ApprovalRequired",
@@ -109,6 +114,8 @@ __all__ = [
     "ToolResult",
     "ToolStarted",
     "Usage",
+    "anthropic",
+    "azure",
     "collect",
     "configure_logging",
     "conversation_tokens",
@@ -120,6 +127,7 @@ __all__ = [
     "guard",
     "is_tainted",
     "join_safe",
+    "openai",
     "redact",
     "sanitize",
     "sarvam",

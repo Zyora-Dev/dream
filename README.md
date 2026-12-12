@@ -201,6 +201,44 @@ Writes are atomic: a crash during a save leaves the previous snapshot
 intact, not a truncated file. `Store` is a protocol; core ships
 `MemoryStore` and `FileStore`, and databases belong in separate packages.
 
+## Any model, any endpoint
+
+Most providers speak OpenAI's wire format, so pointing dragon at one is a
+base URL, not an integration:
+
+```python
+from dragon import OpenAICompatible
+
+model = OpenAICompatible(
+    model="hermes-4-70b",
+    base_url="http://localhost:8000/v1",   # vLLM, Ollama, anything
+    api_key="",
+)
+```
+
+That covers Groq, Together, Fireworks, Mistral, OpenRouter, vLLM, Ollama
+and your own GPU. Presets exist for the common ones -- `openai()`,
+`azure()`, `sarvam()`, `fireworks()` -- and are only shorthand for the
+above.
+
+Claude does not speak that format, so it has a real adapter:
+
+```python
+from dragon import anthropic
+model = anthropic("claude-opus-5-5")
+```
+
+### What has actually been run
+
+| Provider | Status |
+|---|---|
+| Sarvam | verified live: tools, streaming, structured output, taint, approval |
+| Anthropic | wire format tested against the published shape; not yet run live |
+| OpenAI, Azure, and other OpenAI-compatible endpoints | same adapter as Sarvam, not separately run |
+
+The table is the claim. If you hit a provider quirk, it is a bug worth
+reporting rather than something you are doing wrong.
+
 ## The command line
 
 ```bash
@@ -295,9 +333,7 @@ run = await Agent(model=fireworks("..."), tools=[get_weather]).run("weather in C
 print(run.output)
 ```
 
-- **Any model.** One OpenAI-compatible adapter covers Fireworks, Sarvam,
-  Groq, Together, Ollama, vLLM and OpenAI. `fireworks()` and `sarvam()`
-  are preconfigured.
+- **Any endpoint.** See below.
 - **Nothing crashes the run.** A tool that raises, a malformed tool call, a
   timeout, an unknown tool name -- each becomes a message the model can act
   on. Only an unreachable model propagates, after retries.
