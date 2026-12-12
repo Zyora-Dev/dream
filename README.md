@@ -7,7 +7,7 @@ An agent framework where untrusted data cannot reach your database.
 ## Sixty seconds
 
 ```bash
-python3 -m pip install dragon-agent     # or: uv pip install dragon-agent
+uv venv && uv pip install dragon-agent
 export SARVAM_API_KEY=...               # or any OpenAI-compatible provider
 ```
 
@@ -189,9 +189,26 @@ exactly this.
 
 ## Install
 
+A virtual environment, with [uv](https://docs.astral.sh/uv/) or without:
+
 ```bash
-python3 -m pip install dragon-agent
+uv venv && uv pip install dragon-agent
 ```
+
+```bash
+python3 -m venv .venv && .venv/bin/python -m pip install dragon-agent
+```
+
+For the `dragon` command on your PATH without a project:
+
+```bash
+uv tool install dragon-agent        # or: pipx install dragon-agent
+```
+
+A bare `pip install` into the system Python fails on Homebrew macOS and
+most Linux distributions -- they refuse system-wide installs
+([PEP 668](https://peps.python.org/pep-0668/)). That is the packaging
+working as intended, not a problem with dragon.
 
 The package is named `dragon-agent`; you import it as `dragon`. Tested on
 Python 3.11 through 3.15, Linux and macOS.

@@ -348,6 +348,14 @@ async def cmd_doctor(args: argparse.Namespace) -> int:
 
     print(f"{C['bold']}dragon {__version__}{C['reset']}")
     print(f"python {sys.version.split()[0]}")
+
+    # A system Python here usually means the install fought PEP 668.
+    in_venv = sys.prefix != getattr(sys, "base_prefix", sys.prefix)
+    if in_venv:
+        print(f"{C['dim']}running in a virtual environment{C['reset']}")
+    else:
+        print(f"{C['yellow']}not in a virtual environment{C['reset']} -- "
+              "fine for `uv tool install`, otherwise prefer `uv venv`")
     print()
 
     for package in ("pydantic", "httpx"):
