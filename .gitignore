@@ -1,0 +1,29 @@
+# Secrets -- never commit
+.env
+.env.*
+!.env.example
+*.key
+secrets/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# Tooling
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.DS_Store
+
+# Demo output
+.demo_runs/
+
+# Coverage
+.coverage
+coverage.xml
+htmlcov/
