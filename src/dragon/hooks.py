@@ -77,6 +77,15 @@ class Replace:
 Decision = Skip | Stop | Replace | None
 
 
+class Suspend(Exception):
+    """Raised by a middleware to park the run rather than fail it.
+
+    The pipeline steps over an ordinary exception, because a bug in
+    someone's logger must not end an agent. A Suspend is different: it is
+    deliberate control flow, so it passes straight through.
+    """
+
+
 class Middleware:
     """Base class. Override only the hooks you need.
 
@@ -143,6 +152,9 @@ class Pipeline:
                 decision = hook(ctx)
                 if asyncio.iscoroutine(decision):
                     decision = await decision
+            except Suspend:
+                # Deliberate: the middleware is parking the run.
+                raise
             except Exception as e:
                 # A broken middleware must not take the run down with it.
                 # Report it through the error hook and carry on.

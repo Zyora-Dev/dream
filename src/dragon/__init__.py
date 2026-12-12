@@ -32,7 +32,8 @@ from .events import (
     ToolStarted,
     Usage,
 )
-from .hooks import Context, Middleware, Pipeline, Replace, Skip, Stop
+from .approval import ApprovalPolicy, ApprovalRequest, ApprovalRequired, Decision
+from .hooks import Context, Middleware, Pipeline, Replace, Skip, Stop, Suspend
 from .messages import Conversation, Message, ToolCall, ToolResult
 from .store import FileStore, MemoryStore, Snapshot, Store
 from .structured import OutputError, OutputSpec
@@ -57,11 +58,15 @@ __version__ = "0.1.0"
 
 __all__ = [
     "Agent",
+    "ApprovalPolicy",
+    "ApprovalRequest",
+    "ApprovalRequired",
     "CompactionResult",
     "Compactor",
     "ContentStore",
     "Context",
     "Conversation",
+    "Decision",
     "Event",
     "FileStore",
     "MemoryStore",
@@ -90,6 +95,7 @@ __all__ = [
     "StepStarted",
     "Stop",
     "Store",
+    "Suspend",
     "TaintError",
     "Tainted",
     "TextDelta",

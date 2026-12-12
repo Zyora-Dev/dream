@@ -17,6 +17,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from .adapters import ModelAdapter, ModelError, Retryable
+from .approval import ApprovalRequest, ApprovalRequired
 from .compaction import CompactionResult, Compactor
 from .events import (
     Event,
@@ -84,6 +85,9 @@ class Run:
     value: BaseModel | None = None
     """The parsed result when run(output=...) was used, else None."""
 
+    pending: ApprovalRequest | None = None
+    """Set when the run stopped to wait for a person. See `awaiting_approval`."""
+
     usage: Usage = field(default_factory=lambda: Usage())
     """Tokens across every model call in this run.
 
@@ -97,6 +101,11 @@ class Run:
     @property
     def model_calls(self) -> int:
         return self.usage.calls
+
+    @property
+    def awaiting_approval(self) -> bool:
+        """True when the run suspended to ask a person, and can be resumed."""
+        return self.pending is not None
 
 
 Hook = Callable[..., Awaitable[None] | None]
@@ -218,6 +227,12 @@ class Agent:
             clear_turn()
             mark_turn(restored)
 
+        # A person may have approved something while the run was parked.
+        for middleware in self.middleware:
+            loader = getattr(middleware, "load_decisions", None)
+            if loader is not None:
+                await loader(run_id, store)
+
         return await self._drive(
             snapshot.prompt, snapshot.conversation(), spec, snapshot, store,
             start=snapshot.step,
@@ -321,7 +336,21 @@ class Agent:
             # tool then leaves a record of what was attempted, instead of a
             # side effect with nothing written down.
             await self._checkpoint(snapshot, store, convo, index)
-            results = await self._run_tools(reply.tool_calls, snapshot, store, convo)
+            try:
+                results = await self._run_tools(
+                    reply.tool_calls, snapshot, store, convo
+                )
+            except ApprovalRequired as waiting:
+                # Not a failure: the run is parked until a person decides.
+                # The conversation is already saved, so resume picks up here.
+                await self._checkpoint(snapshot, store, convo, index)
+                return Run(
+                    output="",
+                    steps=steps,
+                    conversation=convo,
+                    usage=spent,
+                    pending=waiting.request,
+                )
             # Once an untrusted result enters the conversation, every later
             # tool call in this run is downstream of it.
             for result in results:

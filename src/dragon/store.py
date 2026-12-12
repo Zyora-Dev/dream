@@ -61,6 +61,10 @@ class Snapshot:
     error: str = ""
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
+    extra: dict[str, Any] = field(default_factory=dict)
+    """Room for things built on top of the loop -- approvals, and whatever
+    an extension package needs to survive a crash. Core never reads it."""
+
     taint_sources: list[dict[str, Any]] = field(default_factory=list)
     """Untrusted sources this run has read.
 
@@ -82,6 +86,7 @@ class Snapshot:
             "updated_at": self.updated_at,
             "completed_calls": self.completed_calls,
             "taint_sources": self.taint_sources,
+            "extra": self.extra,
             "messages": [_message_to_json(m) for m in self.messages],
         }
 
@@ -99,6 +104,7 @@ class Snapshot:
             updated_at=data.get("updated_at", time.time()),
             completed_calls=data.get("completed_calls", {}),
             taint_sources=data.get("taint_sources", []),
+            extra=data.get("extra", {}),
             messages=[_message_from_json(m) for m in data.get("messages", [])],
         )
 
