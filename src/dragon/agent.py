@@ -139,6 +139,8 @@ class Agent:
     """
 
     on_compaction: Callable[[CompactionResult], None] | None = None
+    """Shorthand for a middleware's on_compaction hook. Fine for a script;
+    prefer middleware for anything you will maintain."""
     """Called after a compaction pass, so it is visible rather than silent."""
     # Secure by default. A dev who has not thought about injection gets the
     # strong configuration; opting out is explicit and has to be typed.
@@ -195,7 +197,8 @@ class Agent:
                 )
             snapshot = Snapshot(run_id=run_id, prompt=prompt)
 
-        return await self._drive(prompt, convo, spec, snapshot, store, start=0)
+        return await self._drive(prompt, convo, spec, snapshot, store, start=0,
+                                 run_id=run_id)
 
     async def resume(self, run_id: str, store: Store,
                      output: type[BaseModel] | None = None) -> Run:
@@ -265,7 +268,7 @@ class Agent:
 
         return await self._drive(
             snapshot.prompt, convo, spec, snapshot, store,
-            start=snapshot.step,
+            start=snapshot.step, run_id=run_id,
         )
 
     async def _drive(
@@ -276,6 +279,7 @@ class Agent:
         snapshot: Snapshot | None,
         store: Store | None,
         start: int,
+        run_id: str | None = None,
     ) -> Run:
 
         # Providers without native schema support need the shape in words.
@@ -300,7 +304,7 @@ class Agent:
             wants_output = spec if (spec is not None and not schemas) else None
             await self._compact(convo)
 
-            ctx = Context(run_id=getattr(snapshot, "run_id", None), step=index,
+            ctx = Context(run_id=run_id, step=index,
                           conversation=convo, messages=list(convo.messages))
             decision = await self._pipeline.run("before_model", ctx)
             if isinstance(decision, Stop):
@@ -368,7 +372,7 @@ class Agent:
             await self._checkpoint(snapshot, store, convo, index)
             try:
                 results = await self._run_tools(
-                    reply.tool_calls, snapshot, store, convo
+                    reply.tool_calls, snapshot, store, convo, run_id
                 )
             except ApprovalRequired as waiting:
                 # Not a failure: the run is parked until a person decides.
@@ -636,6 +640,7 @@ class Agent:
         snapshot: Snapshot | None = None,
         store: Store | None = None,
         conversation: Conversation | None = None,
+        run_id: str | None = None,
     ) -> tuple[ToolResult, ...]:
         """Run every call the model asked for, concurrently.
 
@@ -651,7 +656,7 @@ class Agent:
 
             if self._pipeline:
                 ctx = Context(
-                    run_id=getattr(snapshot, "run_id", None),
+                    run_id=run_id or getattr(snapshot, "run_id", None),
                     step=getattr(snapshot, "step", 0),
                     conversation=conversation or Conversation(),
                     call=call,
@@ -753,6 +758,13 @@ class Agent:
                     )
                     if self.on_sink_block is not None:
                         self.on_sink_block(call, e)
+                    if self._pipeline:
+                        await self._pipeline.run(
+                            "on_sink_block",
+                            Context(run_id=None, step=0,
+                                    conversation=Conversation(), call=call,
+                                    scratch={"error": e}),
+                        )
                     return ToolResult(
                         call_id=call.id,
                         name=call.name,
@@ -798,6 +810,13 @@ class Agent:
         return tool_name in self.taint_tools
 
     async def _notify(self, step: Step) -> None:
+        if self._pipeline:
+            await self._pipeline.run(
+                "on_step",
+                Context(run_id=None, step=step.index,
+                        conversation=Conversation(),
+                        scratch={"step": step}),
+            )
         if self.on_step is None:
             return
         result = self.on_step(step)

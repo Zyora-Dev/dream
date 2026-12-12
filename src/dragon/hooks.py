@@ -114,6 +114,19 @@ class Middleware:
         """After a tool ran. ctx.result holds what it returned."""
         return None
 
+    async def on_step(self, ctx: Context) -> Decision:
+        """After a step completes. ctx.scratch['step'] holds the Step."""
+        return None
+
+    async def on_sink_block(self, ctx: Context) -> Decision:
+        """When a sink refused a call. ctx.scratch['error'] holds why.
+
+        Separate from after_tool because a block is not an ordinary
+        failure: it is the security boundary doing its job, and a UI
+        usually wants to show it differently.
+        """
+        return None
+
     async def on_error(self, ctx: Context, error: Exception) -> Decision:
         """When a stage raised. Returning a decision swallows it."""
         return None

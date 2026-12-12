@@ -10,6 +10,7 @@ from .adapters import (
 )
 from .agent import Agent, Run, Step
 from .approval import ApprovalPolicy, ApprovalRequest, ApprovalRequired, Decision
+from .logging import Logger, configure_logging, redact
 from .compaction import (
     CompactionResult,
     Compactor,
@@ -69,6 +70,7 @@ __all__ = [
     "Decision",
     "Event",
     "FileStore",
+    "Logger",
     "MemoryStore",
     "Message",
     "Middleware",
@@ -108,6 +110,7 @@ __all__ = [
     "ToolStarted",
     "Usage",
     "collect",
+    "configure_logging",
     "conversation_tokens",
     "escape",
     "estimate_tokens",
@@ -117,6 +120,7 @@ __all__ = [
     "guard",
     "is_tainted",
     "join_safe",
+    "redact",
     "sanitize",
     "sarvam",
     "shell_verbs",
