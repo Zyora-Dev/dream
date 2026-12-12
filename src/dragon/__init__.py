@@ -10,7 +10,6 @@ from .adapters import (
 )
 from .agent import Agent, Run, Step
 from .approval import ApprovalPolicy, ApprovalRequest, ApprovalRequired, Decision
-from .logging import Logger, configure_logging, redact
 from .compaction import (
     CompactionResult,
     Compactor,
@@ -35,6 +34,7 @@ from .events import (
     Usage,
 )
 from .hooks import Context, Middleware, Pipeline, Replace, Skip, Stop, Suspend
+from .logging import Logger, configure_logging, redact
 from .messages import Conversation, Message, ToolCall, ToolResult
 from .store import FileStore, MemoryStore, Snapshot, Store
 from .structured import OutputError, OutputSpec
