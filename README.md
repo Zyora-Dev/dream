@@ -201,6 +201,48 @@ Writes are atomic: a crash during a save leaves the previous snapshot
 intact, not a truncated file. `Store` is a protocol; core ships
 `MemoryStore` and `FileStore`, and databases belong in separate packages.
 
+## Asking a person first
+
+A sink that refuses is a dead end. Often the right answer is "ask
+someone":
+
+```python
+policy = ApprovalPolicy(requires_approval={"charge_card"})
+agent = Agent(model=..., tools=[...], middleware=[policy])
+
+run = await agent.run("refund Priya", run_id="r1", store=store)
+if run.awaiting_approval:
+    print(run.pending.describe())
+    await policy.approve(run.pending.id, store, by="priya@example.com")
+    run = await agent.resume("r1", store)
+```
+
+The run suspends to the store, so a person can take hours without an agent
+waiting in memory. Approved calls are run by the loop on resume, not left
+to the model to re-request -- live, sarvam-105b announced a refund it had
+never performed ([EVIDENCE.md](EVIDENCE.md)).
+
+Approval is keyed on what the call does, not its id, so approving a 100.00
+charge does not authorise 1,000.00. `after_untrusted_read=True` ties this
+to taint: escalate anything the model does after reading untrusted
+content.
+
+## Everything is interceptable
+
+```python
+class Redact(Middleware):
+    async def before_tool(self, ctx):
+        if "password" in str(ctx.call.arguments):
+            return Skip("refusing to pass a credential to a tool")
+
+agent = Agent(model=..., tools=[...], middleware=[Redact()])
+```
+
+Four hooks -- `before_model`, `after_model`, `before_tool`, `after_tool` --
+each able to observe, rewrite (`Replace`), refuse (`Skip`) or end the run
+(`Stop`). A middleware that raises is stepped over: a bug in someone's
+logger must not take down an agent.
+
 ## Long runs stay inside the window
 
 ```python
