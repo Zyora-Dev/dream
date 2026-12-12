@@ -188,7 +188,7 @@ def _origins_of(value: Any) -> tuple[Origin, ...]:
     """Collect taint origins from a value, recursing into containers."""
     if isinstance(value, Tainted):
         return value.origins
-    if isinstance(value, (list, tuple, set)):
+    if isinstance(value, (list, tuple, set, frozenset)):
         found: list[Origin] = []
         for item in value:
             for o in _origins_of(item):
@@ -227,6 +227,12 @@ def _apply_taint(value: Any, origin: Origin) -> Any:
         return [_apply_taint(v, origin) for v in value]
     if isinstance(value, tuple):
         return tuple(_apply_taint(v, origin) for v in value)
+    if isinstance(value, set):
+        # _origins_of already recursed into sets; this did not, so a set of
+        # strings came back untainted. Found by a code-review agent.
+        return {_apply_taint(v, origin) for v in value}
+    if isinstance(value, frozenset):
+        return frozenset(_apply_taint(v, origin) for v in value)
     if isinstance(value, dict):
         return {k: _apply_taint(v, origin) for k, v in value.items()}
     return value
@@ -461,6 +467,18 @@ def sink(fn: Callable[..., Any] | None = None, *, name: str = "",
 
         def check(args: tuple[Any, ...], kwargs: dict[str, Any]) -> None:
             bound = signature.bind_partial(*args, **kwargs)
+
+            # The allow-list applies here too, not only inside the agent
+            # loop. Calling your own sink directly was blocking calls the
+            # list permits -- found by a code-review agent reading this
+            # file. A broken allow-list fails closed, as in the loop.
+            if allow is not None:
+                try:
+                    if allow(**bound.arguments):
+                        return
+                except Exception:
+                    pass
+
             for param_name, value in bound.arguments.items():
                 if watched and param_name not in watched:
                     continue

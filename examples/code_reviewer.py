@@ -95,11 +95,17 @@ async def main() -> None:
         compactor=compactor,
         middleware=[Logger()],
         instructions=(
-            "You are a careful code reviewer. Read the file you are asked "
-            "about, look for real defects -- not style -- and say what you "
-            "found with file:line references. If a tool result says its "
-            "output was stored to save context, search it rather than "
-            "reading it back whole. Be concise."
+            "You are a careful code reviewer.\n\n"
+            "Read the file, then reply with ONLY a numbered list of real "
+            "defects -- each one a single paragraph naming the symbol and "
+            "line, what goes wrong, and when. No preamble, no deliberation, "
+            "no 'let me check'. Do not show your working: if you are unsure "
+            "about a finding, leave it out.\n\n"
+            "A defect is something that produces wrong behaviour. Style, "
+            "naming and formatting are not defects. Three solid findings "
+            "beat ten speculative ones.\n\n"
+            "If a tool result says its output was stored to save context, "
+            "search it rather than reading it back whole."
         ),
         max_steps=15,
     )

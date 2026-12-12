@@ -1,6 +1,7 @@
 import pytest
 
 from dragon.taint import (
+    Tainted,
     TaintError,
     escape,
     format_safe,
@@ -8,6 +9,7 @@ from dragon.taint import (
     is_tainted,
     join_safe,
     sanitize,
+    shell_verbs,
     sink,
     taint,
     trust,
@@ -198,3 +200,67 @@ def test_error_exposes_structured_fields():
     assert e.value.sink == "shell"
     assert e.value.parameter == "cmd"
     assert e.value.origins[0].source == "read_email"
+
+
+# -- found by an agent built with dragon ----------------------------------
+
+def test_sets_are_tainted_recursively():
+    """_origins_of recursed into sets; _apply_taint did not.
+
+    Found by a code-review agent reading this file: taint({"a"}) returned
+    an untainted set, so a tool returning a set of strings bypassed the
+    whole mechanism.
+    """
+    tainted_set = taint({"a", "b"}, source="tool:x")
+    assert is_tainted(tainted_set)
+    assert all(isinstance(v, Tainted) for v in tainted_set)
+
+    frozen = taint(frozenset({"a"}), source="tool:x")
+    assert is_tainted(frozen)
+
+
+def test_a_sink_called_directly_honours_its_allow_list():
+    """The decorator ignored `allow` entirely.
+
+    The agent loop reads the policy itself, so agents worked -- but calling
+    your own sink directly blocked commands the allow-list permits. Found
+    by the same review.
+    """
+    ran = []
+
+    @sink(name="shell", allow=shell_verbs("ls", "pwd"))
+    def run(cmd: str) -> str:
+        ran.append(cmd)
+        return "ok"
+
+    untrusted = taint("ls -la", source="tool:read_email")
+    assert run(untrusted) == "ok", "an allowed verb must pass"
+
+    with pytest.raises(TaintError):
+        run(taint("rm -rf /", source="tool:read_email"))
+
+    with pytest.raises(TaintError):
+        run(taint("ls && rm -rf /", source="tool:read_email"))
+
+    assert ran == ["ls -la"]
+
+
+def test_a_broken_allow_list_on_a_direct_call_fails_closed():
+    @sink(name="shell", allow=lambda cmd: 1 / 0)
+    def run(cmd: str) -> str:
+        return "ran"
+
+    with pytest.raises(TaintError):
+        run(taint("pwd", source="tool:x"))
+
+
+def test_format_safe_keeps_a_tainted_template():
+    """Reported as a defect; it is not. Asserted so it stays true."""
+    template = taint("echo {}", source="tool:email")
+    assert is_tainted(format_safe(template, "safe"))
+
+
+def test_join_safe_keeps_a_tainted_separator():
+    """Also reported as a defect, also not. Pinned."""
+    separator = taint(" && ", source="tool:email")
+    assert is_tainted(join_safe(separator, ["ls", "pwd"]))
