@@ -30,6 +30,7 @@ from .events import (
     ToolStarted,
     Usage,
 )
+from .hooks import Context, Middleware, Pipeline, Replace, Skip, Stop
 from .messages import (
     Conversation,
     Message,
@@ -121,6 +122,13 @@ class Agent:
     compactor: Compactor | None = None
     """Keeps long runs inside the context window. None means never compact."""
 
+    middleware: Sequence[Middleware] = ()
+    """Intercept each stage of the loop from outside it.
+
+    Logging, tracing, caching, rate limiting, redaction and approval all
+    belong here rather than in the loop. See dragon.hooks.
+    """
+
     on_compaction: Callable[[CompactionResult], None] | None = None
     """Called after a compaction pass, so it is visible rather than silent."""
     # Secure by default. A dev who has not thought about injection gets the
@@ -136,6 +144,7 @@ class Agent:
             self._registry = self.tools
         else:
             self._registry = collect(list(self.tools))
+        self._pipeline = Pipeline(list(self.middleware))
 
     async def run(
         self,
@@ -245,8 +254,18 @@ class Agent:
             # that named no such vendor.
             wants_output = spec if (spec is not None and not schemas) else None
             await self._compact(convo)
+
+            ctx = Context(run_id=getattr(snapshot, "run_id", None), step=index,
+                          conversation=convo, messages=list(convo.messages))
+            decision = await self._pipeline.run("before_model", ctx)
+            if isinstance(decision, Stop):
+                return Run(output=decision.output, steps=steps,
+                           conversation=convo, usage=spent)
+            if isinstance(decision, Replace):
+                ctx.messages = list(decision.value)
+
             try:
-                reply = await self._generate(convo.messages, schemas, wants_output)
+                reply = await self._generate(ctx.messages, schemas, wants_output)
             except ValueError as e:
                 # The model emitted a malformed tool call. Tell it so, and
                 # let it try again -- this is recoverable, not fatal.
@@ -254,6 +273,14 @@ class Agent:
                 convo.append(note)
                 steps.append(Step(index=index, message=note, error=str(e)))
                 continue
+
+            ctx.reply = reply
+            decision = await self._pipeline.run("after_model", ctx)
+            if isinstance(decision, Stop):
+                return Run(output=decision.output, steps=steps,
+                           conversation=convo, usage=spent)
+            if isinstance(decision, Replace):
+                reply = decision.value
 
             convo.append(reply)
             spent = spent + getattr(reply, "usage", None)
@@ -294,7 +321,7 @@ class Agent:
             # tool then leaves a record of what was attempted, instead of a
             # side effect with nothing written down.
             await self._checkpoint(snapshot, store, convo, index)
-            results = await self._run_tools(reply.tool_calls, snapshot, store)
+            results = await self._run_tools(reply.tool_calls, snapshot, store, convo)
             # Once an untrusted result enters the conversation, every later
             # tool call in this run is downstream of it.
             for result in results:
@@ -528,6 +555,7 @@ class Agent:
         calls: tuple[ToolCall, ...],
         snapshot: Snapshot | None = None,
         store: Store | None = None,
+        conversation: Conversation | None = None,
     ) -> tuple[ToolResult, ...]:
         """Run every call the model asked for, concurrently.
 
@@ -540,7 +568,31 @@ class Agent:
                 cached = snapshot.completed(call.id)
                 if cached is not None:
                     return cached
+
+            if self._pipeline:
+                ctx = Context(
+                    run_id=getattr(snapshot, "run_id", None),
+                    step=getattr(snapshot, "step", 0),
+                    conversation=conversation or Conversation(),
+                    call=call,
+                )
+                decision = await self._pipeline.run("before_tool", ctx)
+                if isinstance(decision, Skip):
+                    # The model is told, so it can do something else.
+                    return ToolResult(call_id=call.id, name=call.name,
+                                      content=decision.content, ok=decision.ok)
+                if isinstance(decision, Replace):
+                    call = ToolCall(id=call.id, name=call.name,
+                                    arguments=decision.value)
+
             result = await self._run_one(call)
+
+            if self._pipeline:
+                ctx.result = result
+                decision = await self._pipeline.run("after_tool", ctx)
+                if isinstance(decision, Replace):
+                    result = ToolResult(call_id=call.id, name=call.name,
+                                        content=str(decision.value), ok=True)
             if snapshot is not None:
                 # Written the instant the tool returns. If the process dies
                 # before the step checkpoint, the side effect is still on
