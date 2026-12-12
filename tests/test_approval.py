@@ -332,3 +332,29 @@ async def test_a_replayed_call_does_not_run_twice(store):
     await resumed.resume("r1", store)
 
     assert charged == [("Priya", 2500.0)], "exactly once, not twice"
+
+
+async def test_resuming_without_a_decision_does_not_abandon_the_request(store):
+    """A run must not quietly finish while someone is still being asked.
+
+    Found by a CLI test: resuming an unapproved run let the model see the
+    NOT RUN result, give up, answer, and the run was marked finished. The
+    pending request was silently lost.
+    """
+    policy = ApprovalPolicy(requires_approval={"charge_card"})
+    agent = Agent(model=FakeModel([assistant(tool_calls=(call_charge(),))]),
+                  tools=[charge_card], middleware=[policy])
+    run = await agent.run("charge Priya", run_id="r1", store=store)
+    assert run.awaiting_approval
+
+    # Nobody has decided yet.
+    resumed = Agent(model=FakeModel([assistant("Done.")]),
+                    tools=[charge_card], middleware=[policy])
+    again = await resumed.resume("r1", store)
+
+    assert again.awaiting_approval, "the request is still outstanding"
+    assert again.output == "", "it must not answer as though it had finished"
+    assert charged == []
+
+    snapshot = await store.load("r1")
+    assert snapshot.status != "finished"

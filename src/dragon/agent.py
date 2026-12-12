@@ -236,6 +236,22 @@ class Agent:
             if loader is not None:
                 await loader(run_id, store)
 
+        # A run with an outstanding request must not carry on. The model
+        # sees the NOT RUN result, gives up, answers, and the run is marked
+        # finished -- quietly abandoning the thing a person was asked about.
+        for middleware in self.middleware:
+            outstanding = getattr(middleware, "undecided", None)
+            if outstanding is None:
+                continue
+            waiting = outstanding(run_id)
+            if waiting:
+                return Run(
+                    output="",
+                    steps=[],
+                    conversation=snapshot.conversation(),
+                    pending=waiting[0],
+                )
+
         # Run what was approved, before asking the model anything. Leaving
         # it to the model is not safe: live, sarvam-105b saw its earlier
         # request in the history, assumed it had worked, and reported a
@@ -398,6 +414,13 @@ class Agent:
                 )
                 convo.append(tool(parked))
                 steps.append(Step(index=index, message=reply, results=parked))
+
+                # Record the request itself, not just the conversation.
+                # Without this nothing outside the process can see what is
+                # waiting: `dragon pending` found nothing to approve.
+                if snapshot is not None:
+                    requests = snapshot.extra.setdefault("requests", {})
+                    requests[waiting.request.id] = waiting.request.to_json()
                 await self._checkpoint(snapshot, store, convo, index)
                 return Run(
                     output="",

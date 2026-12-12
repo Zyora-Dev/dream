@@ -314,6 +314,13 @@ class ApprovalPolicy(Middleware):
         """Called once the replayed calls have run."""
         self._running.clear()
 
+    def undecided(self, run_id: str | None) -> list[ApprovalRequest]:
+        """Requests in this run that nobody has approved or denied."""
+        return [
+            request for request_id, request in self._requests.items()
+            if request.run_id == run_id and request_id not in self._decisions
+        ]
+
     def replayed_state(self) -> list[str]:
         return sorted(self._replayed)
 

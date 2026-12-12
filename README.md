@@ -169,7 +169,7 @@ Not on PyPI yet. Install from the repository:
 pip install git+https://github.com/Zyora-Dev/dream.git
 ```
 
-The package is named `dream`; you import it as `dragon`.
+The package is named `dragon-agent`; you import it as `dragon`.
 
 ```python
 from dragon import Agent, tool, sink
@@ -200,6 +200,25 @@ safe.
 Writes are atomic: a crash during a save leaves the previous snapshot
 intact, not a truncated file. `Store` is a protocol; core ships
 `MemoryStore` and `FileStore`, and databases belong in separate packages.
+
+## The command line
+
+```bash
+dragon runs                      # what is stored, and in what state
+dragon show r1                   # every step, call and result
+dragon pending                   # what is waiting on a person
+dragon approve r1-charge_card-ab --by priya@example.com
+dragon resume r1 --app billing:agent
+```
+
+Runs survive a crash, so they need to be inspectable from outside the
+process that made them -- including by a reviewer who was never running
+it. `--app module:attribute` names the Agent to use, since dragon cannot
+know your tools.
+
+`dragon doctor` checks the install and reports which API keys are set
+without printing them. `dragon chat` talks to a model, for checking a key
+and a model id work before writing any code.
 
 ## Asking a person first
 

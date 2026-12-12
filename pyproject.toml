@@ -1,5 +1,5 @@
 [project]
-name = "dream"
+name = "dragon-agent"
 version = "0.1.0"
 description = "An agent framework where untrusted data cannot reach your database."
 keywords = ["agents", "llm", "ai", "prompt-injection", "tool-calling"]
@@ -33,6 +33,9 @@ dev = [
 Homepage = "https://github.com/Zyora-Dev/dream"
 Repository = "https://github.com/Zyora-Dev/dream"
 Issues = "https://github.com/Zyora-Dev/dream/issues"
+
+[project.scripts]
+dragon = "dragon.cli:main"
 
 [build-system]
 requires = ["hatchling"]
