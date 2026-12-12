@@ -7,8 +7,8 @@ An agent framework where untrusted data cannot reach your database.
 ## Sixty seconds
 
 ```bash
-pip install dragon-agent
-export SARVAM_API_KEY=...        # or any OpenAI-compatible provider
+python3 -m pip install dragon-agent     # or: uv pip install dragon-agent
+export SARVAM_API_KEY=...               # or any OpenAI-compatible provider
 ```
 
 ```python
@@ -189,13 +189,12 @@ exactly this.
 
 ## Install
 
-Not on PyPI yet. Install from the repository:
-
 ```bash
-pip install git+https://github.com/Zyora-Dev/dream.git
+python3 -m pip install dragon-agent
 ```
 
-The package is named `dragon-agent`; you import it as `dragon`.
+The package is named `dragon-agent`; you import it as `dragon`. Tested on
+Python 3.11 through 3.15, Linux and macOS.
 
 ```python
 from dragon import Agent, tool, sink
