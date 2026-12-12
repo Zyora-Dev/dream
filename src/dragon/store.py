@@ -171,6 +171,8 @@ def _message_to_json(m: Message) -> dict[str, Any]:
 
 
 def _message_from_json(data: dict[str, Any]) -> Message:
+    if "role" not in data:
+        raise KeyError("a stored message has no 'role'")
     return Message(
         role=data["role"],
         content=data.get("content", ""),
@@ -209,9 +211,11 @@ class MemoryStore:
         self._runs: dict[str, dict[str, Any]] = {}
 
     async def save(self, snapshot: Snapshot) -> None:
-        snapshot.updated_at = time.time()
-        # Store the serialised form so callers cannot mutate what is saved.
-        self._runs[snapshot.run_id] = snapshot.to_json()
+        # Serialise first, then stamp the copy: mutating the caller's object
+        # is a side effect they did not ask for.
+        data = snapshot.to_json()
+        data["updated_at"] = time.time()
+        self._runs[snapshot.run_id] = data
 
     async def load(self, run_id: str) -> Snapshot | None:
         data = self._runs.get(run_id)
@@ -243,9 +247,10 @@ class FileStore:
         return self.directory / f"{safe}.json"
 
     async def save(self, snapshot: Snapshot) -> None:
-        snapshot.updated_at = time.time()
         path = self._path(snapshot.run_id)
-        payload = json.dumps(snapshot.to_json(), indent=2)
+        data = snapshot.to_json()
+        data["updated_at"] = time.time()
+        payload = json.dumps(data, indent=2)
 
         # Write to a temp file in the same directory, then rename. Rename is
         # atomic on POSIX, so a reader never sees a partial file.
@@ -265,8 +270,11 @@ class FileStore:
         if not path.exists():
             return None
         try:
-            return Snapshot.from_json(json.loads(path.read_text()))
-        except (json.JSONDecodeError, KeyError) as e:
+            data = json.loads(path.read_text())
+            if not isinstance(data, dict):
+                raise TypeError(f"expected an object, found {type(data).__name__}")
+            return Snapshot.from_json(data)
+        except (json.JSONDecodeError, KeyError, TypeError) as e:
             raise ValueError(
                 f"Snapshot for run {run_id!r} at {path} is corrupt: {e}. "
                 "Delete it to start the run again."

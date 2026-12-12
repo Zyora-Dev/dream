@@ -126,3 +126,75 @@ async def test_content_whitespace_is_stripped():
         return httpx.Response(200, json={"choices": [{"message": {"content": "\n\n  hello  \n"}}]})
     msg = await make(handler).generate([user("hi")], [])
     assert msg.content == "hello"
+
+
+# -- truncation -----------------------------------------------------------
+
+async def test_a_reply_truncated_before_any_text_is_an_error():
+    """The bug a real agent found: an empty answer, silently returned.
+
+    Reasoning tokens count against max_tokens. Reviewing a 10KB file,
+    sarvam-105b spent the whole budget thinking and returned content=""
+    with finish_reason "length" -- at 4,096 tokens and again at 16,000.
+    dragon reported success with an empty string.
+    """
+    from dragon.adapters import Truncated
+
+    def handler(request):
+        return httpx.Response(200, json={"choices": [{
+            "finish_reason": "length",
+            "message": {"content": "", "reasoning_content": "x" * 14_000},
+        }]})
+
+    with pytest.raises(Truncated) as e:
+        await make(handler).generate([user("hi")], [])
+
+    message = str(e.value)
+    assert "max_tokens" in message
+    assert "14,000 characters of reasoning" in message
+    assert "'none'" in message, "only 'none' actually stops the reasoning"
+    assert "low" in message, "it should say why 'low' is not the answer"
+
+
+async def test_truncation_is_not_retried():
+    """The same request truncates again; retrying only costs money."""
+    from dragon.adapters import ModelError, Retryable, Truncated
+
+    assert issubclass(Truncated, ModelError)
+    assert not issubclass(Truncated, Retryable)
+
+
+async def test_a_truncated_reply_that_still_said_something_is_kept():
+    """Partial text is better than an exception the user cannot act on."""
+    def handler(request):
+        return httpx.Response(200, json={"choices": [{
+            "finish_reason": "length",
+            "message": {"content": "Here is what I found so far"},
+        }]})
+
+    message = await make(handler).generate([user("hi")], [])
+    assert message.content == "Here is what I found so far"
+
+
+async def test_a_normal_finish_is_unaffected():
+    def handler(request):
+        return httpx.Response(200, json={"choices": [{
+            "finish_reason": "stop", "message": {"content": "done"}}]})
+
+    assert (await make(handler).generate([user("hi")], [])).content == "done"
+
+
+async def test_truncation_is_detected_when_streaming():
+    from dragon.adapters import Truncated
+
+    body = (b'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\n'
+            b"data: [DONE]\n\n")
+
+    def handler(request):
+        return httpx.Response(200, content=body)
+
+    a = OpenAICompatible(model="m", base_url="https://x.test/v1")
+    a._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    with pytest.raises(Truncated):
+        [x async for x in a.stream([user("hi")], [])]

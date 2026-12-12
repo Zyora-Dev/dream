@@ -36,6 +36,14 @@ class Retryable(ModelError):
     """A transient failure: rate limit, timeout, 5xx. Worth trying again."""
 
 
+class Truncated(ModelError):
+    """The model ran out of tokens before it finished.
+
+    Not retryable as-is: the same request will truncate again. The message
+    says what to change.
+    """
+
+
 class ModelAdapter(Protocol):
     """What the loop needs from a provider."""
 
@@ -292,7 +300,34 @@ class OpenAICompatible:
         choices = payload.get("choices") or []
         if not choices:
             raise ModelError(f"No choices in response from {self.model}")
-        message = choices[0].get("message") or {}
+
+        choice = choices[0]
+        message = choice.get("message") or {}
+        finish = choice.get("finish_reason")
+
+        # A reply cut off at the token limit is not an answer. Reasoning
+        # tokens count against max_tokens, so a thinking model can spend
+        # the whole budget and return content="" with finish_reason
+        # "length" -- live, sarvam-105b did exactly that reviewing a 10KB
+        # file, at 4,096 tokens and again at 16,000.
+        if finish == "length" and not (message.get("content") or "").strip():
+            reasoning = len(message.get("reasoning_content") or "")
+            suggested = max(self.max_tokens * 2, 8_000)
+            raise Truncated(
+                f"{self.model} hit its token limit before writing a reply "
+                f"(max_tokens={self.max_tokens}"
+                + (f", and spent the whole budget on {reasoning:,} characters "
+                   "of reasoning" if reasoning else "")
+                + ").\n\n"
+                "  Turn reasoning off for this call:\n"
+                "    extra_body={'reasoning_effort': 'none'}\n"
+                f"  Or give it room:  max_tokens={suggested:,}\n\n"
+                "  Reasoning tokens are billed and counted like any other "
+                "output. Measured on sarvam-105b, 'low' produced *more* "
+                "reasoning than the default -- only 'none' stops it, and a "
+                "larger budget can simply be spent thinking: the same "
+                "request truncated at 4,096, 16,000 and 32,000 tokens."
+            )
 
         calls: list[ToolCall] = []
         for raw in message.get("tool_calls") or []:
@@ -331,6 +366,7 @@ class OpenAICompatible:
         text_parts: list[str] = []
         accumulator = _ToolCallAccumulator()
         usage: Usage | None = None
+        finish_reason: str | None = None
 
         try:
             async with self.client.stream(
@@ -370,6 +406,8 @@ class OpenAICompatible:
                     choices = chunk.get("choices") or []
                     if not choices:
                         continue
+                    if choices[0].get("finish_reason"):
+                        finish_reason = choices[0]["finish_reason"]
                     delta = choices[0].get("delta") or {}
 
                     if delta.get("reasoning_content"):
@@ -385,10 +423,20 @@ class OpenAICompatible:
         except httpx.HTTPError as e:
             raise ModelError(f"Could not reach {self.base_url}: {e}") from e
 
+        content = "".join(text_parts).strip()
+        calls = accumulator.finish()
+        if finish_reason == "length" and not content and not calls:
+            raise Truncated(
+                f"{self.model} hit its token limit before writing a reply "
+                f"(max_tokens={self.max_tokens}). Set "
+                "extra_body={'reasoning_effort': 'none'}, or raise "
+                "max_tokens."
+            )
+
         yield Message(
             role="assistant",
-            content="".join(text_parts).strip(),
-            tool_calls=accumulator.finish(),
+            content=content,
+            tool_calls=calls,
         )
 
     async def aclose(self) -> None:

@@ -353,3 +353,41 @@ async def test_an_identical_call_id_is_served_from_cache(store):
     await Agent(model=resumed, tools=[send_email]).resume("r1", store)
 
     assert sent == ["a@b.test"], "the same call id must not run twice"
+
+
+# -- found by an agent built with dragon ----------------------------------
+
+@pytest.mark.parametrize("content", ['[1, 2, 3]', '"a string"', '42', 'null'])
+async def test_json_that_is_not_an_object_is_reported_as_corrupt(tmp_path, content):
+    """Valid JSON of the wrong shape leaked a TypeError to the caller.
+
+    Found by a code-review agent built with dragon, reviewing this file.
+    """
+    store = FileStore(tmp_path)
+    (tmp_path / "broken.json").write_text(content)
+
+    with pytest.raises(ValueError, match="corrupt"):
+        await store.load("broken")
+
+
+async def test_saving_does_not_mutate_the_callers_snapshot(store):
+    """save() stamped updated_at on the object it was given."""
+    snap = Snapshot(run_id="r1", prompt="p")
+    before = snap.updated_at
+
+    await store.save(snap)
+
+    assert snap.updated_at == before, "the caller's object must not change"
+    saved = await store.load("r1")
+    assert saved.updated_at >= before, "but the stored copy is stamped"
+
+
+async def test_a_message_without_a_role_is_named_in_the_error(tmp_path):
+    store = FileStore(tmp_path)
+    (tmp_path / "r1.json").write_text(json.dumps({
+        "run_id": "r1", "prompt": "p",
+        "messages": [{"content": "no role here"}],
+    }))
+
+    with pytest.raises(ValueError, match="corrupt"):
+        await store.load("r1")
