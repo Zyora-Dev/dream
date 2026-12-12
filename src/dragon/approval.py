@@ -165,6 +165,11 @@ class ApprovalPolicy(Middleware):
     name: str = "ApprovalPolicy"
     _decisions: dict[str, Decision] = field(default_factory=dict, init=False)
     _pending: dict[str, ApprovalRequest] = field(default_factory=dict, init=False)
+    _requests: dict[str, ApprovalRequest] = field(default_factory=dict, init=False)
+    _replayed: set[str] = field(default_factory=set, init=False)
+    _running: set[str] = field(default_factory=set, init=False)
+    """Call ids the policy itself is replaying right now, so its own
+    before_tool hook does not skip the call it just handed over."""
 
     def __post_init__(self) -> None:
         self.requires_approval = set(self.requires_approval)
@@ -200,6 +205,15 @@ class ApprovalPolicy(Middleware):
         decided = self._decisions.get(request_id)
         if decided is not None:
             if decided.approved:
+                if request_id in self._replayed and call.id not in self._running:
+                    # Already carried out when the run resumed. Running it
+                    # again would charge the card twice.
+                    return Skip(
+                        f"'{call.name}' was approved and has already been "
+                        "carried out. Do not call it again; use the result "
+                        "above.",
+                        ok=True,
+                    )
                 return None
             return Skip(
                 f"'{call.name}' was denied by {decided.by or 'a reviewer'}"
@@ -218,6 +232,7 @@ class ApprovalPolicy(Middleware):
             reason=reason,
         )
         self._pending[request_id] = request
+        self._requests[request_id] = request
         raise ApprovalRequired(request)
 
     # -- recording decisions ---------------------------------------------
@@ -264,8 +279,43 @@ class ApprovalPolicy(Middleware):
 
         approvals = snapshot.extra.setdefault("approvals", {})
         approvals[decision.request_id] = decision.to_json()
+        if request is not None:
+            requests = snapshot.extra.setdefault("requests", {})
+            requests[decision.request_id] = request.to_json()
+            self._requests[decision.request_id] = request
         await store.save(snapshot)
         return decision
+
+    def take_approved(self, run_id: str | None) -> list[ToolCall]:
+        """Hand back approved calls that have not run, and mark them taken.
+
+        Taking and marking happen together so a caller cannot do one
+        without the other -- an earlier split version either ran a call
+        twice or never ran it at all, depending on the order.
+        """
+        out: list[ToolCall] = []
+        for request_id, decision in self._decisions.items():
+            if not decision.approved or request_id in self._replayed:
+                continue
+            request = self._requests.get(request_id)
+            if request is None or request.run_id != run_id:
+                continue
+            call = ToolCall(id=f"approved-{request_id[-8:]}", name=request.tool,
+                            arguments=request.arguments)
+            out.append(call)
+            # Marked before the caller runs it: a crash mid-replay must not
+            # leave the call eligible to run a second time. The call id is
+            # whitelisted so this policy's own hook lets it through.
+            self._replayed.add(request_id)
+            self._running.add(call.id)
+        return out
+
+    def finish_replay(self) -> None:
+        """Called once the replayed calls have run."""
+        self._running.clear()
+
+    def replayed_state(self) -> list[str]:
+        return sorted(self._replayed)
 
     async def load_decisions(self, run_id: str, store: Store) -> int:
         """Read decisions recorded for a run. Called on resume."""
@@ -275,6 +325,9 @@ class ApprovalPolicy(Middleware):
         recorded = snapshot.extra.get("approvals", {})
         for request_id, data in recorded.items():
             self._decisions[request_id] = Decision.from_json(data)
+        for request_id, data in snapshot.extra.get("requests", {}).items():
+            self._requests[request_id] = ApprovalRequest.from_json(data)
+        self._replayed |= set(snapshot.extra.get("replayed", []))
         return len(recorded)
 
     @property

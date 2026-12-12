@@ -204,8 +204,10 @@ async def test_an_approval_does_not_authorise_a_different_amount(store):
     )
     final = await resumed.resume("r1", store)
 
-    assert charged == []
+    # The approved 100 runs on resume; the 1,000 does not inherit consent.
+    assert charged == [("Priya", 100.0)]
     assert final.awaiting_approval, "the larger charge needs its own approval"
+    assert final.pending.arguments["amount"] == 1000.0
 
 
 async def test_the_decision_survives_a_crash(store):
@@ -267,3 +269,66 @@ def test_the_exception_says_how_to_continue():
     assert "policy.deny" in message
     assert "agent.resume" in message
     assert "r1" in message
+
+
+# -- the live failure -----------------------------------------------------
+
+async def test_an_approved_call_runs_even_if_the_model_never_asks_again(store):
+    """The bug a live run found, and the reason replay exists.
+
+    sarvam-105b parked for approval, was approved, and on resume saw its
+    own earlier request sitting in the history. It concluded the refund had
+    gone through and told the user so. The ledger was empty.
+
+    Resume must not depend on the model choosing to ask a second time.
+    """
+    policy = ApprovalPolicy(requires_approval={"charge_card"})
+    agent = Agent(model=FakeModel([assistant(tool_calls=(call_charge(),))]),
+                  tools=[charge_card], middleware=[policy])
+    run = await agent.run("refund Priya", run_id="r1", store=store)
+    await policy.approve(run.pending.id, store, by="priya")
+
+    # The model does NOT re-request. It just narrates.
+    resumed = Agent(
+        model=FakeModel([assistant("Done, I refunded her card.")]),
+        tools=[charge_card], middleware=[policy],
+    )
+    final = await resumed.resume("r1", store)
+
+    assert charged == [("Priya", 2500.0)], (
+        "the approved call must run, whatever the model does next"
+    )
+    assert final.output
+
+
+async def test_a_parked_call_is_answered_so_the_model_knows_it_did_not_run(store):
+    """A dangling tool call reads to a model as a success."""
+    policy = ApprovalPolicy(requires_approval={"charge_card"})
+    agent = Agent(model=FakeModel([assistant(tool_calls=(call_charge(),))]),
+                  tools=[charge_card], middleware=[policy])
+    run = await agent.run("refund Priya", run_id="r1", store=store)
+
+    snapshot = await store.load("r1")
+    results = [r for m in snapshot.messages for r in m.tool_results]
+    assert results, "the parked call must be answered"
+    assert "NOT RUN" in results[0].content
+    assert "Nothing has happened yet" in results[0].content
+    assert results[0].ok is False
+
+
+async def test_a_replayed_call_does_not_run_twice(store):
+    """Replay plus a model that also re-requests must not double-charge."""
+    policy = ApprovalPolicy(requires_approval={"charge_card"})
+    agent = Agent(model=FakeModel([assistant(tool_calls=(call_charge(),))]),
+                  tools=[charge_card], middleware=[policy])
+    run = await agent.run("charge", run_id="r1", store=store)
+    await policy.approve(run.pending.id, store, by="priya")
+
+    resumed = Agent(
+        model=FakeModel([assistant(tool_calls=(call_charge("c99"),)),
+                         assistant("Charged.")]),
+        tools=[charge_card], middleware=[policy],
+    )
+    await resumed.resume("r1", store)
+
+    assert charged == [("Priya", 2500.0)], "exactly once, not twice"

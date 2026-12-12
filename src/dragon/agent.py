@@ -233,8 +233,38 @@ class Agent:
             if loader is not None:
                 await loader(run_id, store)
 
+        # Run what was approved, before asking the model anything. Leaving
+        # it to the model is not safe: live, sarvam-105b saw its earlier
+        # request in the history, assumed it had worked, and reported a
+        # 2,500 refund that had not happened.
+        convo = snapshot.conversation()
+        for middleware in self.middleware:
+            take = getattr(middleware, "take_approved", None)
+            if take is None:
+                continue
+            approved = take(run_id)
+            if not approved:
+                continue
+
+            state = getattr(middleware, "replayed_state", None)
+            if state is not None:
+                snapshot.extra["replayed"] = state()
+            await store.save(snapshot)
+
+            try:
+                results = await self._run_tools(
+                    tuple(approved), snapshot, store, convo
+                )
+            finally:
+                done = getattr(middleware, "finish_replay", None)
+                if done is not None:
+                    done()
+            convo.append(tool(results))
+            snapshot.messages = list(convo.messages)
+            await store.save(snapshot)
+
         return await self._drive(
-            snapshot.prompt, snapshot.conversation(), spec, snapshot, store,
+            snapshot.prompt, convo, spec, snapshot, store,
             start=snapshot.step,
         )
 
@@ -342,7 +372,28 @@ class Agent:
                 )
             except ApprovalRequired as waiting:
                 # Not a failure: the run is parked until a person decides.
-                # The conversation is already saved, so resume picks up here.
+                #
+                # Every tool call the model made must be answered, including
+                # the one that triggered this. A dangling call left the
+                # resumed model assuming the tool had succeeded: live, it
+                # announced a 2,500 refund that never happened.
+                parked = tuple(
+                    ToolResult(
+                        call_id=c.id,
+                        name=c.name,
+                        content=(
+                            f"NOT RUN: '{c.name}' is waiting for a person to "
+                            "approve it. Nothing has happened yet. Do not "
+                            "describe this as done, and do not call it again "
+                            "-- the run will continue once a decision is "
+                            "recorded."
+                        ),
+                        ok=False,
+                    )
+                    for c in reply.tool_calls
+                )
+                convo.append(tool(parked))
+                steps.append(Step(index=index, message=reply, results=parked))
                 await self._checkpoint(snapshot, store, convo, index)
                 return Run(
                     output="",
