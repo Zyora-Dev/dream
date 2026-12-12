@@ -40,3 +40,20 @@ packages = ["src/dragon"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 90
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+ignore = [
+    "E501",    # line length is handled by the formatter
+    "RUF012",  # mutable class defaults are fine on dataclasses
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests exercise the patterns these rules discourage: taint tests use %
+# formatting and str.join deliberately, because those are the laundering
+# paths being tested.
+"tests/**" = ["UP031", "RUF059", "F841", "RUF015", "B017", "SIM"]

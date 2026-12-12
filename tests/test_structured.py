@@ -2,7 +2,7 @@ import json
 
 import httpx
 import pytest
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from dragon.adapters import OpenAICompatible
 from dragon.agent import Agent

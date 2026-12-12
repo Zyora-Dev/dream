@@ -1,14 +1,11 @@
-import json
 
 import httpx
-import pytest
 
 from dragon.adapters import OpenAICompatible
 from dragon.agent import Agent
 from dragon.events import Usage
 from dragon.messages import Message, ToolCall, assistant, user
 from dragon.tools import tool
-
 
 # -- arithmetic -----------------------------------------------------------
 

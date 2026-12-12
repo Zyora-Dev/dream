@@ -46,9 +46,11 @@ a runtime wrapper. That is what NiralScript is for.
 
 from __future__ import annotations
 
+import contextvars
 import re
-from dataclasses import dataclass, field
-from typing import Any, Callable, Iterable
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -490,8 +492,6 @@ def sink(fn: Callable[..., Any] | None = None, *, name: str = "",
 # has read untrusted text, every tool call it makes afterwards is suspect,
 # no matter how the arguments were assembled. This is what catches the
 # laundered f-string, and it is the stronger of the two guarantees.
-
-import contextvars
 
 _turn_origins: contextvars.ContextVar[tuple[Origin, ...]] = contextvars.ContextVar(
     "dragon_turn_origins", default=()

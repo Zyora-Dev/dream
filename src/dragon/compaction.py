@@ -23,11 +23,13 @@ provider; an estimate that errs high is enough to decide when to compact.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any
 
-from .messages import Conversation, Message, ToolResult, system, user
-from .tools import Tool, ToolError, tool as tool_decorator
+from .messages import Message, ToolResult, system, user
+from .tools import ToolError
+from .tools import tool as tool_decorator
 
 # Roughly 4 characters per token for English, less for code and JSON. The
 # estimate deliberately errs high so compaction triggers early rather than

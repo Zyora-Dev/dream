@@ -2,8 +2,12 @@ import pytest
 
 from dragon.agent import Agent
 from dragon.compaction import (
-    CompactionResult, Compactor, ContentStore, conversation_tokens,
-    estimate_tokens, fetch_tool,
+    CompactionResult,
+    Compactor,
+    ContentStore,
+    conversation_tokens,
+    estimate_tokens,
+    fetch_tool,
 )
 from dragon.messages import Message, ToolCall, ToolResult, assistant, system, user
 from dragon.tools import ToolError, tool
@@ -333,7 +337,6 @@ async def test_fetching_does_not_restart_the_compaction_cycle():
     A bounded page cannot exceed the externalise threshold, so a fetch
     cannot trigger the compaction that removes what it just fetched.
     """
-    from dragon.compaction import PAGE_CHARS
 
     compactor = Compactor(max_tokens=6_000, keep_recent=4,
                           externalise_above=1_500)

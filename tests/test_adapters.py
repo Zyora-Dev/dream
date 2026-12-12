@@ -4,7 +4,7 @@ import httpx
 import pytest
 
 from dragon.adapters import ModelError, OpenAICompatible, Retryable, fireworks, sarvam
-from dragon.messages import Message, ToolCall, ToolResult, assistant, tool, user
+from dragon.messages import ToolCall, ToolResult, assistant, tool, user
 
 
 def make(handler, **kwargs):

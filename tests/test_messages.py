@@ -1,6 +1,12 @@
 from dragon.messages import (
-    Conversation, Message, ToolCall, ToolResult,
-    assistant, system, tool, user,
+    Conversation,
+    Message,
+    ToolCall,
+    ToolResult,
+    assistant,
+    system,
+    tool,
+    user,
 )
 
 
@@ -48,6 +54,7 @@ def test_tool_result_carries_failure_without_raising():
 
 def test_messages_are_immutable():
     import dataclasses
+
     import pytest
     m = Message(role="user", content="hi")
     with pytest.raises(dataclasses.FrozenInstanceError):

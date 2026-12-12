@@ -3,12 +3,22 @@ import json
 import httpx
 import pytest
 
-from dragon.adapters import ModelError, OpenAICompatible, Retryable, _ToolCallAccumulator
+from dragon.adapters import (
+    ModelError,
+    OpenAICompatible,
+    Retryable,
+    _ToolCallAccumulator,
+)
 from dragon.agent import Agent
 from dragon.events import (
-    ReasoningDelta, RunFailed, RunFinished, RunStarted, SinkBlocked,
-    StepFinished, StepStarted, TextDelta, ToolCallDelta, ToolFinished,
-    ToolStarted, Usage,
+    ReasoningDelta,
+    RunFailed,
+    RunFinished,
+    SinkBlocked,
+    TextDelta,
+    ToolCallDelta,
+    ToolFinished,
+    Usage,
 )
 from dragon.messages import Message, ToolCall, assistant, user
 from dragon.taint import shell_verbs, sink

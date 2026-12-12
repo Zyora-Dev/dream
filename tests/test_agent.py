@@ -4,7 +4,7 @@ import pytest
 
 from dragon.adapters import ModelError, Retryable
 from dragon.agent import Agent
-from dragon.messages import Message, ToolCall, assistant
+from dragon.messages import ToolCall, assistant
 from dragon.tools import ToolError, tool
 
 

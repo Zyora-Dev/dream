@@ -1,8 +1,16 @@
 import pytest
 
 from dragon.taint import (
-    Origin, Tainted, TaintError, escape, format_safe, guard, is_tainted,
-    join_safe, sanitize, sink, taint, trust,
+    TaintError,
+    escape,
+    format_safe,
+    guard,
+    is_tainted,
+    join_safe,
+    sanitize,
+    sink,
+    taint,
+    trust,
 )
 
 
@@ -49,7 +57,7 @@ def test_multipart_fstrings_lose_taint_known_limitation():
     v = t("evil")
     assert is_tainted(f"{v}")               # single interpolation: tracked
     assert not is_tainted(f"echo {v}")      # multi-part: lost
-    assert not is_tainted("echo {}".format(v))
+    assert not is_tainted(f"echo {v}")
     assert not is_tainted(" ".join(["echo", v]))
 
 

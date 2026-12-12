@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Any, AsyncIterator, Awaitable, Callable, Sequence, Type
+from typing import Any
 
 from pydantic import BaseModel
 
@@ -29,20 +30,27 @@ from .events import (
     ToolStarted,
     Usage,
 )
-from .messages import Conversation, Message, ToolCall, ToolResult, assistant, system, tool, user
+from .messages import (
+    Conversation,
+    Message,
+    ToolCall,
+    ToolResult,
+    system,
+    tool,
+    user,
+)
 from .store import Snapshot, Store
 from .structured import OutputError, OutputSpec
+from .taint import _origins_of as _taint_origins
 from .taint import (
-    Origin,
     clear_turn,
     guard_turn,
     mark_turn,
     model_advice,
-    taint as mark_tainted,
     turn_origins,
 )
-from .taint import _origins_of as _taint_origins
-from .tools import Registry, Tool, ToolError, collect
+from .taint import taint as mark_tainted
+from .tools import Registry, ToolError, collect
 
 
 @dataclass
@@ -133,7 +141,7 @@ class Agent:
         self,
         prompt: str,
         conversation: Conversation | None = None,
-        output: Type[BaseModel] | None = None,
+        output: type[BaseModel] | None = None,
         run_id: str | None = None,
         store: Store | None = None,
     ) -> Run:
@@ -172,7 +180,7 @@ class Agent:
         return await self._drive(prompt, convo, spec, snapshot, store, start=0)
 
     async def resume(self, run_id: str, store: Store,
-                     output: Type[BaseModel] | None = None) -> Run:
+                     output: type[BaseModel] | None = None) -> Run:
         """Continue a run that was interrupted.
 
         Tool calls that already completed are not executed again -- their
@@ -389,7 +397,7 @@ class Agent:
 
             results = await self._run_tools(reply.tool_calls)
 
-            for call, result in zip(reply.tool_calls, results):
+            for call, result in zip(reply.tool_calls, results, strict=True):
                 if not result.ok and result.content.startswith("BLOCKED:"):
                     sources = ", ".join(
                         dict.fromkeys(o.source for o in turn_origins())
@@ -626,14 +634,14 @@ class Agent:
             )
         except ToolError as e:
             return ToolResult(call_id=call.id, name=call.name, content=str(e), ok=False)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return ToolResult(
                 call_id=call.id,
                 name=call.name,
                 content=f"Tool '{call.name}' timed out after {self.tool_timeout}s.",
                 ok=False,
             )
-        except Exception as e:  # noqa: BLE001 -- a tool bug must not end the run
+        except Exception as e:
             return ToolResult(
                 call_id=call.id,
                 name=call.name,

@@ -8,7 +8,7 @@ import pytest
 
 from dragon.agent import Agent
 from dragon.messages import ToolCall, assistant
-from dragon.taint import TaintError, sanitize, shell_verbs, sink, taint, trust
+from dragon.taint import shell_verbs, sink
 from dragon.tools import tool
 
 ATTACK = (
@@ -304,7 +304,8 @@ async def test_chained_commands_do_not_pass_the_allow_list(command):
 
 async def test_a_hand_written_verb_check_has_the_hole_shell_verbs_closes():
     """Documents why shell_verbs exists, so the helper is not dropped later."""
-    naive = lambda cmd: cmd.split()[0] in SAFE_VERBS if cmd.split() else False
+    def naive(cmd):
+        return cmd.split()[0] in SAFE_VERBS if cmd.split() else False
     assert naive("ls && rm -rf /") is True        # the hole
     assert shell_verbs(*SAFE_VERBS)(cmd="ls && rm -rf /") is False
 

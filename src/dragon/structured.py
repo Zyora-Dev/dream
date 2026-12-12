@@ -30,7 +30,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from typing import Any, Type, TypeVar
+from typing import Any, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
@@ -50,7 +50,7 @@ class OutputError(Exception):
 class OutputSpec:
     """A requested output type, and how to ask a provider for it."""
 
-    model: Type[BaseModel]
+    model: type[BaseModel]
     strict: bool = True
 
     @property

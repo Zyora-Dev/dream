@@ -163,8 +163,16 @@ exactly this.
 
 ## Install
 
+Not on PyPI yet. Install from the repository:
+
 ```bash
-pip install dragon
+pip install git+https://github.com/Zyora-Dev/dream.git
+```
+
+The package is named `dream`; you import it as `dragon`.
+
+```python
+from dragon import Agent, tool, sink
 ```
 
 ## Runs that survive a crash
